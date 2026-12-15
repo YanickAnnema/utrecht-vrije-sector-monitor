@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -124,6 +125,39 @@ class MonitorTest(unittest.TestCase):
                 self.assertIn("Teststraat 1, Utrecht", message)
                 self.assertIn("PublicatieId=1", message)
                 self.assertEqual(json.loads(state_file.read_text())["seen_ids"], ["1"])
+
+    def run_unavailable(self, argv, alert):
+        with tempfile.TemporaryDirectory() as directory:
+            state_file = Path(directory) / "seen_ids.json"
+            state_file.write_text('{"seen_ids": ["1"]}')
+            with (
+                patch.object(monitor, "STATE_FILE", state_file),
+                patch.object(monitor, "fetch_offers", side_effect=monitor.OfferUnavailable("leeg")),
+                patch.object(monitor, "is_alert_window", return_value=alert),
+                patch.object(monitor, "send_telegram") as send,
+                patch("sys.argv", argv),
+                patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "test", "TELEGRAM_CHAT_ID": "test"}),
+            ):
+                try:
+                    monitor.main()
+                finally:
+                    self.assertEqual(json.loads(state_file.read_text())["seen_ids"], ["1"])
+                return send
+
+    def test_site_outage_is_quiet_outside_alert_window(self):
+        self.run_unavailable(["monitor.py"], False).assert_not_called()
+
+    def test_site_outage_fails_in_alert_window(self):
+        with self.assertRaises(monitor.OfferUnavailable):
+            self.run_unavailable(["monitor.py"], True)
+
+    def test_site_outage_answers_report(self):
+        self.run_unavailable(["monitor.py", "--report"], False).assert_called_once()
+
+    def test_alert_window_hits_one_run_per_six_hours(self):
+        hits = [(h, m) for h in range(24) for m in (7, 22, 37, 52)
+                if monitor.is_alert_window(datetime(2026, 12, 12, h, m, tzinfo=timezone.utc))]
+        self.assertEqual(hits, [(0, 7), (6, 7), (12, 7), (18, 7)])
 
 
 if __name__ == "__main__":

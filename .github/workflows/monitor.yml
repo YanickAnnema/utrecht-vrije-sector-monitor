@@ -52,7 +52,13 @@ jobs:
       - if: steps.config.outputs.ready == 'true'
         run: pip install -r requirements.txt
       - if: steps.config.outputs.ready == 'true'
-        run: python -m playwright install --with-deps chromium
+        # Zonder --with-deps: de runner heeft de systeempakketten al, en een storing bij apt blokkeert de monitor dan niet.
+        run: |
+          for attempt in 1 2 3; do
+            timeout 120 python -m playwright install chromium && exit 0
+            sleep 5
+          done
+          exit 1
       - name: Controleer aanbod en stuur melding
         if: steps.config.outputs.ready == 'true'
         env:

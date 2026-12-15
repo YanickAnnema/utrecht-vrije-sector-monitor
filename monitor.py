@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -17,6 +18,16 @@ DETAIL_URL = "https://utrecht.mijndak.nl/HuisDetails?PublicatieId={}"
 API_ACTION = "/DataActionHaalUitgelogdAanbod"
 STATE_FILE = Path(__file__).with_name("seen_ids.json")
 LOG = logging.getLogger("woningmonitor")
+
+
+class OfferUnavailable(RuntimeError):
+    """The housing site itself is down or returns no listings."""
+
+
+def is_alert_window(now=None):
+    # A long outage fails one run per 6 hours, so GitHub mails about it 4 times a day, not 96.
+    now = now or datetime.now(timezone.utc)
+    return now.hour % 6 == 0 and now.minute < 15
 
 
 def fetch_offers():
@@ -42,6 +53,8 @@ def fetch_offers():
                         time.sleep(2)
                     continue
                 response = response_info.value
+                if response.status >= 500:
+                    raise OfferUnavailable(f"Aanbod-API gaf HTTP {response.status}")
                 if response.status != 200:
                     raise RuntimeError(f"Aanbod-API gaf HTTP {response.status}")
                 payload = response.json()
@@ -54,13 +67,13 @@ def fetch_offers():
             browser.close()
 
     if payload is None:
-        raise RuntimeError("Aanbod-API antwoordde niet na drie pogingen")
+        raise OfferUnavailable("Aanbod-API antwoordde niet na drie pogingen")
     data = payload.get("data")
     if not isinstance(data, dict) or data.get("Result", {}).get("IsSuccess") is not True:
         raise RuntimeError("Aanbod-API meldde geen succesvolle respons")
     publications = data.get("PublicatieLijst", {}).get("List")
     if not isinstance(publications, list) or not publications:
-        raise RuntimeError("Advertentielijst ontbreekt of bleef leeg na drie pogingen")
+        raise OfferUnavailable("Advertentielijst ontbreekt of bleef leeg na drie pogingen")
 
     homes = {}
     counts = {"Aanbod": 0, "Loting": 0, "Vrije sector": 0, "Parkeren & Overig": 0}
@@ -187,7 +200,15 @@ def main():
     if not args.dry_run and (not token or not chat_id):
         raise RuntimeError("GitHub Secrets TELEGRAM_BOT_TOKEN en TELEGRAM_CHAT_ID ontbreken")
 
-    homes, counts = fetch_offers()
+    try:
+        homes, counts = fetch_offers()
+    except OfferUnavailable as error:
+        if args.report:
+            send_telegram("De website van DĀK Utrecht geeft nu geen aanbod door. Probeer het later opnieuw.", token, chat_id)
+        if args.dry_run or is_alert_window():
+            raise
+        print(f"::warning::Website tijdelijk niet beschikbaar: {error}. Volgende run probeert opnieuw.")
+        return
     seen = load_seen_ids()
     if args.dry_run:
         LOG.info("Proefrun: huidige vrije-sector-ID's: %s", ", ".join(sorted(homes, key=int)) or "geen")

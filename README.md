@@ -12,7 +12,7 @@ Deze monitor controleert het openbare [woningaanbod van DĀK Utrecht](https://ut
 
 ## Werking
 
-De eerste succesvolle run bewaart de huidige ID's als beginstatus en stuurt geen meldingen. Daarna geeft alleen een onbekend ID een melding. De ID's staan in `seen_ids.json` en worden door de GitHub-workflow teruggeschreven naar de standaardbranch. Bij een fout wordt de status niet bijgewerkt. Er wordt geen betaalde AI-API gebruikt.
+De eerste succesvolle run bewaart de huidige ID's als beginstatus en stuurt geen meldingen. Daarna geeft alleen een onbekend ID een melding. De ID's staan in `seen_ids.json` en worden door de GitHub-workflow teruggeschreven naar de standaardbranch. Bij een fout wordt de status niet bijgewerkt. Geeft de woningsite zelf geen aanbod door, dan probeert de volgende run het opnieuw. Duurt dat lang, dan mislukt hooguit één run per 6 uur, zodat GitHub je wel waarschuwt maar je mailbox niet volloopt. Er wordt geen betaalde AI-API gebruikt.
 
 ## Instellen
 
